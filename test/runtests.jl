@@ -14,6 +14,7 @@ using Aqua
     include("quadrature_weights_tests.jl")
     include("per_part_eps_tests.jl")
     include("tube_flagellum_tests.jl")
+    include("flagellum_models_tests.jl")
     include("problems_stokes_law_tests.jl")
     include("problems_invariants_tests.jl")
     include("problems_hybrid_tests.jl")

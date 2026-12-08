@@ -335,3 +335,154 @@ end
          ϕdot * SVector(-cθ*sϕ,  cθ*cϕ, zero(T))      # ∂t̂/∂ϕ
     (τ, τdot)
 end
+
+# ===========================================================================
+#  6. ThreeDimensionalHarmonicFlagellum — ThreeDimensionalStandingWaveFlagellum
+#     with its static shape on the beat's own modes and extra harmonics in time.
+#
+#     angle = S·b(s) + 2[cos ωt R·b(s) − sin ωt I·b(s)]
+#                    + Σₕ 2[cos hωt Rₕ·b(s) − sin hωt Iₕ·b(s)],  h = 2..H
+#
+#  Static part: S·b(s), four amplitudes on the same modes as the beat, in place
+#  of a uniform curvature C·s, so the mean shape need not be a circular arc.
+#  Harmonics: with one frequency the shape half a beat on is the oscillation
+#  mirrored about the mean shape, so the power and recovery strokes are forced
+#  to be mirror images at the same speed. Harmonics 2..H let them differ in
+#  shape and speed (element h−1 of Rh/Ih is harmonic h). Empty Rh/Ih vectors
+#  give a single-frequency beat with a modal static shape.
+# ===========================================================================
+mutable struct ThreeDimensionalHarmonicFlagellum{T <: Number} <: FlagellumModel
+    L::T
+    ω::T                            # fundamental frequency
+    S_θ::SVector{4,T}               # elevation static amplitudes
+    R_θ::SVector{4,T}
+    I_θ::SVector{4,T}
+    Rh_θ::Vector{SVector{4,T}}      # elevation harmonics 2..H
+    Ih_θ::Vector{SVector{4,T}}
+    Sᵩ::SVector{4,T}                # azimuth static amplitudes
+    Rᵩ::SVector{4,T}
+    Iᵩ::SVector{4,T}
+    Rhᵩ::Vector{SVector{4,T}}       # azimuth harmonics 2..H
+    Ihᵩ::Vector{SVector{4,T}}
+end
+
+ThreeDimensionalHarmonicFlagellum(L, ω, S_θ, R_θ, I_θ, Rh_θ, Ih_θ, Sᵩ, Rᵩ, Iᵩ, Rhᵩ, Ihᵩ) =
+    ThreeDimensionalHarmonicFlagellum{Float64}(
+        Float64(L), Float64(ω),
+        SVector{4,Float64}(S_θ), SVector{4,Float64}(R_θ), SVector{4,Float64}(I_θ),
+        SVector{4,Float64}.(Rh_θ), SVector{4,Float64}.(Ih_θ),
+        SVector{4,Float64}(Sᵩ), SVector{4,Float64}(Rᵩ), SVector{4,Float64}(Iᵩ),
+        SVector{4,Float64}.(Rhᵩ), SVector{4,Float64}.(Ihᵩ)
+    )
+
+@inline function _harmonic_angles(s::T, t::T, m::ThreeDimensionalHarmonicFlagellum) where {T<:Number}
+    b = _modes(s)
+    θ, θdot = get_angle_and_rate(s, t, m.ω, zero(T), m.R_θ, m.I_θ)
+    ϕ, ϕdot = get_angle_and_rate(s, t, m.ω, zero(T), m.Rᵩ, m.Iᵩ)
+    for j in eachindex(m.Rh_θ)
+        a, ad = get_angle_and_rate(s, t, (j + 1)*m.ω, zero(T), m.Rh_θ[j], m.Ih_θ[j])
+        c, cd = get_angle_and_rate(s, t, (j + 1)*m.ω, zero(T), m.Rhᵩ[j], m.Ihᵩ[j])
+        θ += a; θdot += ad; ϕ += c; ϕdot += cd
+    end
+    θ + dot(m.S_θ, b), θdot, ϕ + dot(m.Sᵩ, b), ϕdot
+end
+
+@inline function unit_tangent(s::T, t::T, m::ThreeDimensionalHarmonicFlagellum) where {T<:Number}
+    θ, _, ϕ, _ = _harmonic_angles(s, t, m)
+    sθ, cθ = sincos(θ); sϕ, cϕ = sincos(ϕ)
+    SVector(cθ*cϕ, cθ*sϕ, sθ)
+end
+
+@inline function unit_tangent_and_dt(s::T, t::T, m::ThreeDimensionalHarmonicFlagellum) where {T<:Number}
+    θ, θdot, ϕ, ϕdot = _harmonic_angles(s, t, m)
+    sθ, cθ = sincos(θ); sϕ, cϕ = sincos(ϕ)
+    τ  = SVector(cθ*cϕ, cθ*sϕ, sθ)
+    τdot = θdot * SVector(-sθ*cϕ, -sθ*sϕ, cθ) +         # ∂t̂/∂θ
+         ϕdot * SVector(-cθ*sϕ,  cθ*cϕ, zero(T))      # ∂t̂/∂ϕ
+    (τ, τdot)
+end
+
+# ===========================================================================
+#  7. StraightTailFlagellum — any beat over the proximal Lbeat µm, then a
+#     straight tail.
+#
+#  Over the first Lbeat µm the tangent is the wrapped model's, reparameterised
+#  so its own s ∈ [0,1] spans exactly the beating length; beyond that the
+#  tangent is frozen at its value at the end of the beat, so the tail is
+#  straight, joins with a continuous tangent, and swings rigidly with the end
+#  of the beat. The wrapped model's own L is never read.
+# ===========================================================================
+mutable struct StraightTailFlagellum{T <: Number, M <: FlagellumModel} <: FlagellumModel
+    L::T            # total length, µm
+    Lbeat::T        # proximal beating length, µm; the rest is the straight tail
+    beat::M         # the beat over [0, Lbeat], in its own fractional arclength
+end
+
+StraightTailFlagellum(L::Real, Lbeat::Real, beat::M) where {M <: FlagellumModel} =
+    StraightTailFlagellum{Float64,M}(Float64(L), Float64(Lbeat), beat)
+
+# `min` keeps the tangent continuous at the junction, and is ForwardDiff-safe in both s and Lbeat.
+@inline _beat_s(s::T, m::StraightTailFlagellum) where {T} = min(s*m.L/m.Lbeat, one(T))
+
+@inline unit_tangent(s::T, t::T, m::StraightTailFlagellum) where {T<:Number} =
+    unit_tangent(_beat_s(s, m), t, m.beat)
+
+@inline unit_tangent_and_dt(s::T, t::T, m::StraightTailFlagellum) where {T<:Number} =
+    unit_tangent_and_dt(_beat_s(s, m), t, m.beat)
+
+# ===========================================================================
+#  8. HelicalFlagellum — a rigid helix about the x-axis, turned by a motor.
+#
+#     t̂ = (cos ψ(s), sin ψ(s) cos χ, sin ψ(s) sin χ),   χ = h·2π sL/Λ + ωt
+#
+#  R and P are the helix radius and axial pitch, Λ = √(P² + (2πR)²) the
+#  arclength per turn and ψ = asin(2πR/Λ) the pitch angle. h = +1 is a
+#  right-handed helix, h = −1 left-handed. ω > 0 turns the helix
+#  anticlockwise seen from its tip looking back at the base (right-hand rule
+#  about +x). Because ψ depends on s only, advancing t rotates every tangent
+#  about x by ωt, so the centreline turns as an exact rigid helix with the
+#  base fixed — the body's counter-rotation comes out of the solve.
+#
+#  ramp > 0 grows the pitch angle from zero over the first ~ramp µm,
+#  ψ(s) = ψ₀(1 − exp(−(sL/ramp)²)) (Higdon 1979), so the filament leaves the
+#  base along x and the helix axis passes close to the attachment point.
+#  ramp = 0 starts the helix at full pitch angle, its axis offset by R.
+#
+#  E. coli (normal form, running): left-handed, motor anticlockwise from
+#  outside the cell, so h = −1, ω > 0 with the flagellum pointing away from
+#  the body.
+# ===========================================================================
+mutable struct HelicalFlagellum{T <: Number} <: FlagellumModel
+    L::T        # arclength, µm
+    R::T        # helix radius, µm
+    P::T        # axial pitch, µm
+    ω::T        # motor angular frequency
+    h::T        # handedness: +1 right, −1 left
+    ramp::T     # arclength over which the helix develops, µm (0 = none)
+end
+
+HelicalFlagellum(L, R, P, ω, h, ramp) =
+    HelicalFlagellum{Float64}(Float64(L), Float64(R), Float64(P), Float64(ω), Float64(h), Float64(ramp))
+
+HelicalFlagellum(L, R, P, ω; handedness=-1, ramp=0.0) = HelicalFlagellum(L, R, P, ω, handedness, ramp)
+
+@inline function _helix_angles(s::T, t::T, m::HelicalFlagellum) where {T<:Number}
+    Λ  = sqrt(m.P^2 + (2*T(π)*m.R)^2)
+    ψ0 = asin(2*T(π)*m.R/Λ)
+    sL = s*m.L
+    ψ  = m.ramp > 0 ? ψ0*(1 - exp(-(sL/m.ramp)^2)) : ψ0
+    χ  = m.h*2*T(π)*sL/Λ + m.ω*t
+    ψ, χ
+end
+
+@inline function unit_tangent(s::T, t::T, m::HelicalFlagellum) where {T<:Number}
+    ψ, χ = _helix_angles(s, t, m)
+    sψ, cψ = sincos(ψ); sχ, cχ = sincos(χ)
+    SVector(cψ, sψ*cχ, sψ*sχ)
+end
+
+@inline function unit_tangent_and_dt(s::T, t::T, m::HelicalFlagellum) where {T<:Number}
+    ψ, χ = _helix_angles(s, t, m)
+    sψ, cψ = sincos(ψ); sχ, cχ = sincos(χ)
+    (SVector(cψ, sψ*cχ, sψ*sχ), m.ω*sψ*SVector(zero(T), -sχ, cχ))
+end

@@ -32,6 +32,7 @@ export implicit, bounding_radius
 # Flagellum models
 export PlanarFlagellum, QuasiPlanarFlagellum, ThreeDimensionalFlagellum
 export PlanarStandingWaveFlagellum, ThreeDimensionalStandingWaveFlagellum
+export ThreeDimensionalHarmonicFlagellum, StraightTailFlagellum, HelicalFlagellum
 
 export Vane, PlanarVanedFlagellum, nearest_index, Nh
 
